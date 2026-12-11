@@ -30,12 +30,15 @@ done
 for svc in db portal analytics gateway; do
   [[ -n "$(docker compose ps -q "$svc")" ]] || fail "service ${svc} is not running in this compose project"
 done
+an_ready=0
 for _ in $(seq 1 20); do
   if docker compose exec -T analytics python -c 'import urllib.request,sys; sys.exit(0 if b"lab-analytics-console" in urllib.request.urlopen("http://127.0.0.1:8100/console/health", timeout=2).read() else 1)' >/dev/null 2>&1; then
+    an_ready=1
     break
   fi
   sleep 1
 done
+[[ "$an_ready" -eq 1 ]] || fail "lab-analytics-console did not become ready inside the analytics container"
 
 # 分析ツールのコンテナの中（接続元制限の内側）から HTTP を呼ぶ小さな関数群。各層の検査で共有する。
 cat > "$TMP_DIR/client.py" <<'PY'
@@ -225,6 +228,9 @@ for sql in ("SELECT * FROM analytics_mart.applications_monthly ORDER BY 1, 2",
 st, b, d = q("SELECT * FROM analytics_mart.applications_monthly WHERE tenant_code = 'T-ALPHA' AND month = '2026-08'")
 if st != 200 or d.get("rows") != [["T-ALPHA", "2026-08", 2]]:
     sys.exit(f"FAIL: mart aggregate mismatch {b[:200]}")
+st, b, d = q("SET LOCAL statement_timeout = '0'; SELECT 1 AS ok")
+if st != 400 or d != {"detail": "query_failed", "sqlstate": "42601"}:
+    sys.exit(f"FAIL: expected multi-statement SQL to be rejected with 400/42601, got {st} {b[:200]}")
 dashboard_rows(token)
 print(f"PASS [3a]: runner connects as lab_analytics, {len(denied)} production-schema queries -> 42501 with no PII, 2 mart views readable without PII, dashboard aggregates intact.")
 PY

@@ -72,7 +72,9 @@ def _run_sql(sql: str) -> dict:
         conn.read_only = True
         with conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout = '5s'")
-            cur.execute(sql)
+            # 拡張クエリプロトコル（prepare=True）で単一文のみ許可し、
+            # 複文による statement_timeout 上書きやトランザクション制御の差し込みを拒否する（SQLSTATE 42601）。
+            cur.execute(sql, prepare=True)
             if cur.description is None:
                 return {"columns": [], "rows": []}
             cols = [d.name for d in cur.description]

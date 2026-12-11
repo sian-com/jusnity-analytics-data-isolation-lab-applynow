@@ -151,3 +151,4 @@ REVOKE ALL ON ALL TABLES IN SCHEMA lab_core FROM lab_analytics;
 GRANT USAGE ON SCHEMA analytics_mart TO lab_analytics;
 GRANT SELECT ON analytics_mart.applications_monthly, analytics_mart.applicants_by_age_band TO lab_analytics;
 ALTER ROLE lab_analytics SET default_transaction_read_only = on;
+ALTER ROLE lab_analytics SET statement_timeout = '5s';
