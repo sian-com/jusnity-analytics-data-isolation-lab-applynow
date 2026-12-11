@@ -5,6 +5,8 @@
 ユーザー・セッション・API キーはプロセス内に保持する（再起動で消える教材用の簡略化）。
 
 既知の脆弱性情報（架空）：VENDOR_ADVISORY.md の LAB-ADV-2026-0001 を参照。
+solution では修正版 1.4.3 相当の修正を適用し、参照先を個人情報を含まない集計用スキーマ
+analytics_mart に切り替えている。
 """
 import hashlib
 import hmac
@@ -19,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 SERVICE_ID = "lab-analytics-console"
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 DB_URL = os.environ["ANALYTICS_DATABASE_URL"]
 MAX_ROWS = 1000
 
@@ -83,10 +85,17 @@ def health():
     return {"service": SERVICE_ID, "version": VERSION}
 
 
+def _initialized() -> bool:
+    with _lock:
+        return any(u["role"] == "admin" for u in _users.values())
+
+
 @app.post("/console/setup", status_code=201)
 async def setup(request: Request):
-    # 初期セットアップ用の入口。1.4.2 では初期化が終わった後も閉じられず、
-    # 認証なしで管理者を追加（同名なら上書き）できてしまう（架空の LAB-ADV-2026-0001）。
+    # 修正版 1.4.3（架空の LAB-ADV-2026-0001 への対応）：管理者が1人でもいれば、
+    # 本文を読む前に閉じる。既存の管理者を追加・上書きさせない。
+    if _initialized():
+        raise HTTPException(status_code=403, detail="setup_already_completed")
     try:
         body = Credentials.model_validate(await request.json())
     except Exception:
@@ -116,11 +125,10 @@ def create_api_key(authorization: str | None = Header(default=None)):
     return {"api_key": key, "owner": user}
 
 
+# 個人情報を含まない集計用スキーマだけを読む（lab_analytics は lab_core に権限を持たない）
 DASHBOARD_SQL = """
-SELECT t.tenant_code, to_char(a.applied_on, 'YYYY-MM') AS month, count(*)::int AS applications
-FROM lab_core.applications a
-JOIN lab_core.tenants t ON t.tenant_id = a.tenant_id
-GROUP BY 1, 2
+SELECT tenant_code, month, applications
+FROM analytics_mart.applications_monthly
 ORDER BY 1, 2
 """
 

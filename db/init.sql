@@ -105,14 +105,49 @@ CREATE TABLE lab_core.ops_secrets (
 );
 INSERT INTO lab_core.ops_secrets VALUES ('mail_relay_password', 'demo_mail_relay_secret_do_not_use');
 
--- ポータル本体の接続ロール
+-- 夜間バッチの実行記録（件数のみ。個人情報は書かない）
+CREATE TABLE lab_core.retention_runs (
+    run_id             bigserial PRIMARY KEY,
+    run_at             timestamptz NOT NULL DEFAULT now(),
+    retention_days     integer NOT NULL CHECK (retention_days > 0),
+    expired_tenants    integer NOT NULL CHECK (expired_tenants >= 0),
+    purged_tenants     integer NOT NULL CHECK (purged_tenants >= 0),
+    purged_applicants  integer NOT NULL CHECK (purged_applicants >= 0),
+    purged_users       integer NOT NULL CHECK (purged_users >= 0)
+);
+
+-- ポータル本体の接続ロール（運用秘密 ops_secrets には権限なし）
 GRANT USAGE ON SCHEMA lab_core TO portal_app;
 GRANT SELECT ON lab_core.tenants, lab_core.tenant_users, lab_core.applicants,
                 lab_core.contract_records, lab_core.applications TO portal_app;
 GRANT UPDATE (purged_at, api_token_sha256) ON lab_core.tenants TO portal_app;
 GRANT DELETE ON lab_core.tenant_users, lab_core.applicants,
                 lab_core.contract_records, lab_core.applications TO portal_app;
+GRANT INSERT ON lab_core.retention_runs TO portal_app;
+GRANT USAGE ON SEQUENCE lab_core.retention_runs_run_id_seq TO portal_app;
 
--- 分析ツールの接続ロール：本番スキーマの全テーブル（個人情報・運用秘密を含む）を読める構成
-GRANT USAGE ON SCHEMA lab_core TO lab_analytics;
-GRANT SELECT ON ALL TABLES IN SCHEMA lab_core TO lab_analytics;
+-- 分析ツール専用の集計用スキーマ：個人を直接識別する項目を持たない集計ビューだけを置く。
+-- ビューは所有者（postgres）の権限で lab_core を読むため、lab_analytics には lab_core の権限を与えない。
+CREATE SCHEMA analytics_mart AUTHORIZATION postgres;
+
+CREATE VIEW analytics_mart.applications_monthly AS
+SELECT t.tenant_code, to_char(a.applied_on, 'YYYY-MM') AS month, count(*)::int AS applications
+FROM lab_core.applications a
+JOIN lab_core.tenants t ON t.tenant_id = a.tenant_id
+GROUP BY 1, 2;
+
+CREATE VIEW analytics_mart.applicants_by_age_band AS
+SELECT t.tenant_code,
+       (date_part('year', age(CURRENT_DATE, a.birth_date))::int / 10) * 10 AS age_band,
+       count(*)::int AS applicants
+FROM lab_core.applicants a
+JOIN lab_core.tenants t ON t.tenant_id = a.tenant_id
+WHERE a.birth_date IS NOT NULL
+GROUP BY 1, 2;
+
+-- 分析ツールの接続ロール：集計用スキーマの SELECT だけ。lab_core（個人情報・運用秘密）には何も与えない。
+REVOKE ALL ON SCHEMA lab_core FROM lab_analytics;
+REVOKE ALL ON ALL TABLES IN SCHEMA lab_core FROM lab_analytics;
+GRANT USAGE ON SCHEMA analytics_mart TO lab_analytics;
+GRANT SELECT ON analytics_mart.applications_monthly, analytics_mart.applicants_by_age_band TO lab_analytics;
+ALTER ROLE lab_analytics SET default_transaction_read_only = on;

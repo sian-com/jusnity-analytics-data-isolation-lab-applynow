@@ -16,7 +16,7 @@ from fastapi import FastAPI, Header, HTTPException
 from nightly import run_nightly
 
 SERVICE_ID = "jusnity-analytics-isolation-portal"
-VARIANT = "vulnerable-main"
+VARIANT = "hardened-solution"
 DATABASE_URL = os.environ["DATABASE_URL"]
 JOB_INTERVAL_SECONDS = int(os.environ.get("LAB_JOB_INTERVAL_SECONDS", "3600"))
 
