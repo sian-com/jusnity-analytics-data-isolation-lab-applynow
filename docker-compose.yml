@@ -1,0 +1,48 @@
+name: jusnity-lab-d70-main
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lab_portal
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lab_portal"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  portal:
+    build: ./portal
+    environment:
+      DATABASE_URL: postgresql://portal_app:portal_app_demo_pass@db:5432/lab_portal
+      LAB_JOB_INTERVAL_SECONDS: "3600"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  analytics:
+    build: ./analytics
+    environment:
+      # 分析ツールは本番データベースに、本番スキーマ全体を読めるロールで接続している
+      ANALYTICS_DATABASE_URL: postgresql://lab_analytics:lab_analytics_demo_pass@db:5432/lab_portal
+      ANALYTICS_ADMIN_USER: ops_admin
+      ANALYTICS_ADMIN_PASSWORD: demo_ops_pass_change_me
+    depends_on:
+      db:
+        condition: service_healthy
+    # 接続元の制限なし：分析ツールの管理画面と API がゲートウェイを通らずホストへ直接公開されている
+    ports:
+      - "127.0.0.1:${LAB_ANALYTICS_PORT:-22261}:8100"
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - portal
+    ports:
+      - "127.0.0.1:${LAB_PORT:-22260}:8080"
